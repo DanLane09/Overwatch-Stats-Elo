@@ -53,7 +53,10 @@ def read_name(img_crop: np.ndarray, players: dict[int, str], reader: easyocr.Rea
     Orchestrates player name extraction and identity resolution.
     """
     processed_img = preprocess_image(img_crop)
-    name = reader.readtext(processed_img, allowlist='ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', detail=0)[0]
+    try:
+        name = reader.readtext(processed_img, allowlist='ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', detail=0)[0]
+    except IndexError:
+        return None
     if not name:
         return None
     return lookup_player(name, players)

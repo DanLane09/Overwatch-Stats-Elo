@@ -39,12 +39,12 @@ def update_status(state, message):
     if state is not None:
         state.status_changed.emit(message)
 
-def check_white_pixels(image: np.ndarray, positions: list[list[int]]) -> bool:
+def check_white_pixels(image: np.ndarray, positions: list[list[int]], y_offset: int) -> bool:
     """
     Checks specified points to see if specific UI elements are active.
     Used for perks and ultimates.
     """
-    return any((image[y, x] > 250).all() for x, y in positions)
+    return any((image[y + y_offset, x] > 250).all() for x, y in positions)
 
 def get_pixel(image: np.ndarray, position: list[int]) -> int:
     x, y = position
@@ -86,6 +86,14 @@ def get_team_players(team_id: int) -> dict[int, str]:
 
     return players
 
+def get_layout(scoreboard_frame: np.ndarray, y_offset: int) -> CropPositions.PerkLayout:
+    if check_white_pixels(scoreboard_frame, CropPositions.major_perk_positions, y_offset=y_offset):
+        layout = CropPositions.layouts["major"]
+    elif check_white_pixels(scoreboard_frame, CropPositions.minor_perk_positions, y_offset=y_offset):
+        layout = CropPositions.layouts["minor"]
+    else:
+        layout = CropPositions.layouts["none"]
+    return layout
 
 def get_team_scores(frame: np.ndarray, colour_frame:np.ndarray, current_time: int, game_mode: str, blue_points_captured: int,
                     red_points_captured: int, blue_distance: float, red_distance: float, in_control: str|None, current_point: str|None,
@@ -459,9 +467,10 @@ def get_player_data(image: np.ndarray, current_time: int, player_acc: HeroAccumu
         hero_name = player_acc.get_current_hero()
 
     # Checking ultimate status by looking at specific pixel colour
-    ult_charged = False
+    ult_charged = check_white_pixels(image=image, positions=[current_layout.ult_check[iteration]], y_offset=y_offset)
+    """ult_charged = False
     if image[current_layout.ult_check[iteration][1] + y_offset,current_layout.ult_check[iteration][0]] > 250:
-        ult_charged = True
+        ult_charged = True"""
 
     # Handling perk selection, with current_hero to reduce the number of templates to check
     minor_perk = None
@@ -774,6 +783,8 @@ def run_reader(state=None):
         in_control = None
         current_point = None
 
+        all_names = False
+
         event_log = []
         parse_error = False
 
@@ -810,8 +821,13 @@ def run_reader(state=None):
             if (aspect_ratio == "16:10") and (width != 1920 and height != 1200):
                 scoreboard_frame = cv2.resize(scoreboard_frame, (1920, 1200), interpolation=cv2.INTER_AREA)
             pyautogui.keyUp('tab')
+
+            # Handles buffering of the replay. If it is buffering we skip to the next frame.
+            if (scoreboard_frame[170 + y_offset, 810] == 0).all():
+                continue
+
             # FIRST FRAME INITIALIZATION: Resolve player names and look up database identity matches
-            if previous_scoreboard_frame is None:
+            if (previous_scoreboard_frame is None) or (not all_names):
                 gray_scoreboard = cv2.cvtColor(scoreboard_frame, cv2.COLOR_RGB2GRAY)
                 for i in range(10):
                     team_players = blue_players if i < 5 else red_players
@@ -822,6 +838,8 @@ def run_reader(state=None):
                 player_ids = []
                 for acc in player_accs:
                     player_ids.append(acc.get_player_id())
+                if None in player_ids:
+                    continue
                 if len(set(player_ids)) != 10:
                     print("LESS THAN 10 PLAYERS")
                     parse_error = True
@@ -833,6 +851,7 @@ def run_reader(state=None):
                     )
                     #print(x)
                     break
+                all_names = True
 
             # END-GAME RECOGNITION: Detect completely dark pixels where we would expect to see light, indicating end of game
             if (scoreboard_frame[170 + y_offset, 810] < 30).all():
@@ -909,12 +928,7 @@ def run_reader(state=None):
                                                red_distance=red_team_capture_distance, in_control=in_control, current_point=current_point, event_log=event_log,
                                                previous_capture_time=previous_capture_time, score_templates=score_templates, distance_templates=distance_templates, point_templetes=point_templates, team_names=team_names)
             # LAYOUT DETECTION: Check perk positions to select the correct crops to use
-            if check_white_pixels(scoreboard_frame, CropPositions.major_perk_positions):
-                layout = CropPositions.layouts["major"]
-            elif check_white_pixels(scoreboard_frame, CropPositions.minor_perk_positions):
-                layout = CropPositions.layouts["minor"]
-            else:
-                layout = CropPositions.layouts["none"]
+            layout = get_layout(scoreboard_frame=scoreboard_frame, y_offset=y_offset)
 
             temp_data = [match_time]
             for i, acc in enumerate(player_accs):
